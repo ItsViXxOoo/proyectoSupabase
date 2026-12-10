@@ -30,7 +30,7 @@ export default function PlayPage() {
     me && me.code === code
       ? players.find((p) => p.id === me.playerId)
       : undefined
-  const joined = hydrated && !!myPlayer
+  const joined = hydrated && !!me && me.code === code && !!me.playerId
 
   const teamACount = players.filter((p) => p.team === 'A').length
   const teamBCount = players.filter((p) => p.team === 'B').length
@@ -172,16 +172,19 @@ export default function PlayPage() {
     return <FinishedView players={players} />
   }
 
-  const isActor = room.current_actor_id === myPlayer.id
+  const isActor = (myPlayer?.id ?? me?.playerId) === room.current_actor_id
 
   if (room.status === 'lobby') {
     return (
       <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white p-4 gap-6">
         <h1 className="text-4xl font-black">
-          ¡Estás dentro, {myPlayer.name}!
+          ¡Estás dentro, {myPlayer?.name ?? me?.name}!
         </h1>
         <p className="text-slate-300 text-lg">
-          Equipo <b className="text-purple-300">{myPlayer.team}</b> ·{' '}
+          Equipo{' '}
+          <b className="text-purple-300">
+            {myPlayer?.team ?? me?.team}
+          </b>{' '}
           {players.length} jugador{players.length === 1 ? '' : 'es'} en sala
         </p>
         <p className="text-slate-400 animate-pulse">
