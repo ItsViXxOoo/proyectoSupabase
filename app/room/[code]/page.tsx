@@ -1,129 +1,293 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
+import { QRCodeSVG } from 'qrcode.react'
 import { supabase } from '@/lib/supabase/client'
 import { getSession } from '@/lib/session'
-import type { Player, Room } from '@/lib/types'
+import { useRoomState } from '@/lib/useRoomState'
+import type { LocalSession, Player } from '@/lib/types'
 
 export default function RoomPage() {
   const params = useParams()
   const code = (params.code as string).toUpperCase()
-  const [room, setRoom] = useState<Room | null>(null)
-  const [players, setPlayers] = useState<Player[]>([])
+  const { room, notFound, players, activeRound, loading } = useRoomState(code)
+
+  const [me, setMe] = useState<LocalSession | null>(null)
+  const [origin, setOrigin] = useState('')
+  const [now, setNow] = useState(Date.now())
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const autoEndedFor = useRef<string | null>(null)
 
   useEffect(() => {
-    let cancelled = false
-    async function load() {
-      await supabase.auth.getSession() // ensure client ready
-      const { data: roomData, error: roomErr } = await supabase
-        .from('rooms')
-        .select('*')
-        .eq('code', code)
-        .single()
-      if (cancelled) return
-      if (roomErr || !roomData) {
-        setError('Sala no encontrada')
-        return
-      }
-      setRoom(roomData as Room)
-      const { data: playersData } = await supabase
-        .from('players')
-        .select('*')
-        .eq('room_id', roomData.id)
-        .order('joined_at')
-      if (!cancelled) setPlayers((playersData as Player[]) ?? [])
-    }
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [code])
+    setMe(getSession())
+    setOrigin(window.location.origin)
+  }, [])
 
-  const session = typeof window !== 'undefined' ? getSession() : null
+  const isHost = !!me && me.code === code && me.isHost
+  const status = room?.status ?? 'lobby'
 
-  if (error) {
-    return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
-        <p className="text-xl">{error}</p>
-      </main>
-    )
+  // Reloj del timer (solo para mostrar)
+  useEffect(() => {
+    if (status !== 'playing') return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [status])
+
+  const remaining =
+    room?.timer_ends_at != null
+      ? Math.max(
+          0,
+          Math.ceil(
+            (new Date(room.timer_ends_at).getTime() - now) / 1000
+          )
+        )
+      : 0
+
+  async function callRpc(fn: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const { error: rpcError } = await supabase.rpc(fn, {
+        p_room_id: room!.id,
+      })
+      if (rpcError) throw rpcError
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setBusy(false)
+    }
   }
-  if (!room) {
+
+  // El host corre el timer: cuando llega a 0 → end_turn
+  useEffect(() => {
+    if (
+      status !== 'playing' ||
+      !isHost ||
+      !room?.timer_ends_at ||
+      remaining > 0
+    )
+      return
+    const key = room.timer_ends_at
+    if (autoEndedFor.current === key) return
+    autoEndedFor.current = key
+    callRpc('end_turn')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, isHost, room?.timer_ends_at, remaining])
+
+  if (loading || !room) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
-        <p className="text-xl animate-pulse">Cargando sala…</p>
+        <p className="text-xl animate-pulse">
+          {notFound ? 'Sala no encontrada' : 'Cargando sala…'}
+        </p>
       </main>
     )
   }
 
   const teamA = players.filter((p) => p.team === 'A')
   const teamB = players.filter((p) => p.team === 'B')
-  const isHost = session?.code === code && session?.isHost
+  const scoreA = teamA.reduce((s, p) => s + p.score, 0)
+  const scoreB = teamB.reduce((s, p) => s + p.score, 0)
+  const actor = players.find((p) => p.id === room.current_actor_id)
+  const canStart =
+    teamA.length >= 1 && teamB.length >= 1 && players.length >= 2
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-6">
-      <div className="max-w-3xl mx-auto space-y-8">
-        <header className="text-center">
-          <p className="text-slate-400 text-sm uppercase tracking-widest">
-            Código de sala
+      <div className="max-w-4xl mx-auto space-y-6">
+        {error && (
+          <p className="text-center text-red-300 bg-red-950/50 rounded-xl py-2">
+            {error}
           </p>
-          <h1 className="text-6xl font-black tracking-widest text-purple-300">
-            {room.code}
-          </h1>
-          <p className="mt-2 text-slate-400">
-            {room.status === 'lobby' && 'Esperando jugadores…'}
-            {room.status === 'playing' && `Turno #${room.turn_number} en curso`}
-            {room.status === 'finished' && 'Partida terminada'}
-          </p>
-        </header>
+        )}
 
-        <div className="grid grid-cols-2 gap-4">
-          {(['A', 'B'] as const).map((team) => {
-            const list = team === 'A' ? teamA : teamB
-            const score = list.reduce((s, p) => s + p.score, 0)
-            return (
-              <div
-                key={team}
-                className="rounded-2xl bg-white/5 border border-white/10 p-4"
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-xl font-bold">
-                    Equipo {team}
-                  </h2>
-                  <span className="text-2xl font-black text-purple-300">
-                    {score}
-                  </span>
-                </div>
-                <ul className="space-y-1">
-                  {list.map((p) => (
-                    <li
-                      key={p.id}
-                      className="flex justify-between text-slate-200"
-                    >
-                      <span>
-                        {p.name}
-                        {p.is_host && ' 👑'}
-                      </span>
-                      <span className="text-slate-400">{p.score} pts</span>
-                    </li>
-                  ))}
-                  {list.length === 0 && (
-                    <li className="text-slate-500 text-sm">Sin jugadores</li>
-                  )}
-                </ul>
+        {status === 'lobby' && (
+          <>
+            <header className="text-center">
+              <p className="text-slate-400 text-sm uppercase tracking-widest">
+                Código de sala
+              </p>
+              <h1 className="text-7xl font-black tracking-widest text-purple-300">
+                {room.code}
+              </h1>
+              <p className="mt-2 text-slate-300">
+                Escanea el QR para unirte desde tu celular
+              </p>
+            </header>
+
+            <div className="flex flex-col md:flex-row gap-6 items-center justify-center">
+              <div className="rounded-2xl bg-white p-4">
+                <QRCodeSVG
+                  value={`${origin}/play/${code}`}
+                  size={220}
+                  level="M"
+                />
               </div>
-            )
-          })}
-        </div>
 
-        {!isHost && (
-          <p className="text-center text-slate-400 text-sm">
-            Solo el host puede controlar la partida.
-          </p>
+              <div className="grid grid-cols-2 gap-4 w-full md:w-auto">
+                {(['A', 'B'] as const).map((team) => {
+                  const list = team === 'A' ? teamA : teamB
+                  return (
+                    <div
+                      key={team}
+                      className="rounded-2xl bg-white/5 border border-white/10 p-4 min-w-44"
+                    >
+                      <h2 className="text-lg font-bold mb-2">
+                        Equipo {team}
+                      </h2>
+                      <ul className="space-y-1 text-slate-200">
+                        {list.map((p) => (
+                          <li key={p.id}>
+                            {p.name}
+                            {p.is_host && ' 👑'}
+                          </li>
+                        ))}
+                        {list.length === 0 && (
+                          <li className="text-slate-500 text-sm">
+                            Vacío
+                          </li>
+                        )}
+                      </ul>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {isHost ? (
+              <div className="text-center space-y-3">
+                <button
+                  onClick={() => callRpc('start_game')}
+                  disabled={busy || !canStart}
+                  className="rounded-2xl bg-green-600 hover:bg-green-500 disabled:opacity-40 text-white text-xl font-black px-10 py-4 transition"
+                >
+                  EMPEZAR PARTIDA
+                </button>
+                {!canStart && (
+                  <p className="text-slate-400 text-sm">
+                    Se necesita al menos 1 jugador por equipo
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-center text-slate-400">
+                Esperando a que el host empiece…
+              </p>
+            )}
+          </>
+        )}
+
+        {status === 'playing' && (
+          <>
+            <div className="text-center">
+              <p className="text-slate-400 text-sm uppercase tracking-widest">
+                Turno de
+              </p>
+              <h1 className="text-5xl font-black text-purple-300">
+                {actor?.name ?? '…'}
+              </h1>
+              <p className="text-slate-400">
+                Equipo {actor?.team ?? '—'} · Turno #{room.turn_number}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-8">
+              <div
+                className={`w-36 h-36 rounded-full flex items-center justify-center text-6xl font-black border-8 ${
+                  remaining <= 10
+                    ? 'border-red-500 text-red-400'
+                    : 'border-purple-500 text-white'
+                }`}
+              >
+                {remaining}
+              </div>
+              <div className="space-y-2 text-lg">
+                <p>
+                  ✅ Aciertos:{' '}
+                  <b>{activeRound?.correct_count ?? 0}</b>
+                </p>
+                <p>
+                  ⏭️ Pasadas:{' '}
+                  <b>{activeRound?.passed_count ?? 0}</b>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 max-w-md mx-auto">
+              <div className="rounded-2xl bg-blue-600/20 border border-blue-400/30 p-4 text-center">
+                <p className="text-blue-300 font-bold">Equipo A</p>
+                <p className="text-4xl font-black">{scoreA}</p>
+              </div>
+              <div className="rounded-2xl bg-red-600/20 border border-red-400/30 p-4 text-center">
+                <p className="text-red-300 font-bold">Equipo B</p>
+                <p className="text-4xl font-black">{scoreB}</p>
+              </div>
+            </div>
+
+            {isHost && (
+              <div className="flex justify-center gap-4">
+                <button
+                  onClick={() => callRpc('end_turn')}
+                  disabled={busy}
+                  className="rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                >
+                  Terminar turno
+                </button>
+                <button
+                  onClick={() => callRpc('finish_game')}
+                  disabled={busy}
+                  className="rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                >
+                  Terminar juego
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {status === 'finished' && (
+          <FinishedView players={players} />
         )}
       </div>
     </main>
+  )
+}
+
+function FinishedView({ players }: { players: Player[] }) {
+  const ranking = [...players].sort((a, b) => b.score - a.score)
+  const scoreA = players
+    .filter((p) => p.team === 'A')
+    .reduce((s, p) => s + p.score, 0)
+  const scoreB = players
+    .filter((p) => p.team === 'B')
+    .reduce((s, p) => s + p.score, 0)
+  const winner = scoreA === scoreB ? 'Empate' : scoreA > scoreB ? 'Equipo A' : 'Equipo B'
+
+  return (
+    <div className="text-center space-y-6">
+      <h1 className="text-5xl font-black text-yellow-300">¡Partida terminada!</h1>
+      <p className="text-2xl">
+        Gana <span className="font-black text-purple-300">{winner}</span> — A:{' '}
+        {scoreA} · B: {scoreB}
+      </p>
+      <ol className="max-w-sm mx-auto space-y-2 text-left">
+        {ranking.map((p, i) => (
+          <li
+            key={p.id}
+            className="flex justify-between rounded-xl bg-white/5 border border-white/10 px-4 py-2"
+          >
+            <span>
+              {i + 1}. {p.name}{' '}
+              <span className="text-slate-400">
+                (Equipo {p.team})
+              </span>
+            </span>
+            <b>{p.score} pts</b>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
