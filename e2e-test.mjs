@@ -48,20 +48,27 @@ const room = (await rest(host, `rooms?code=eq.${code}&select=id`))[0]
 
 await rpc(host, 'start_game', { p_room_id: room.id })
 
-// candidates solo para el actor (host es actor turno 1)
-r = await rpc(host, 'get_candidate_words', { p_room_id: room.id })
-check('candidates=3 para actor', Array.isArray(r.data) && r.data.length === 3, JSON.stringify(r.data))
-r = await rpc(p2, 'get_candidate_words', { p_room_id: room.id })
-check('candidates vacio para no-actor', Array.isArray(r.data) && r.data.length === 0, JSON.stringify(r.data))
+// primer actor = primer NO-host del equipo A (P3)
+let rm0 = (await rest(host, `rooms?id=eq.${room.id}&select=current_actor_id`))[0]
+const pl0 = await rest(host, `players?room_id=eq.${room.id}&select=id,name,is_host`)
+check('actor1 es P3 (no-host A)', pl0.find(p => p.id === rm0.current_actor_id)?.name === 'P3')
 
-// elegir palabra
-const cand = (await rpc(host, 'get_candidate_words', { p_room_id: room.id })).data
+// candidates solo para el actor (P3); host no es actor -> vacio
+r = await rpc(p3, 'get_candidate_words', { p_room_id: room.id })
+check('candidates=3 para actor', Array.isArray(r.data) && r.data.length === 3, JSON.stringify(r.data))
+r = await rpc(host, 'get_candidate_words', { p_room_id: room.id })
+check('candidates vacio para no-actor', Array.isArray(r.data) && r.data.length === 0, JSON.stringify(r.data))
+r = await rpc(p2, 'get_candidate_words', { p_room_id: room.id })
+check('candidates vacio para P2', Array.isArray(r.data) && r.data.length === 0, JSON.stringify(r.data))
+
+// elegir palabra (como P3)
+const cand = (await rpc(p3, 'get_candidate_words', { p_room_id: room.id })).data
 const pick = cand[0]
-r = await rpc(host, 'choose_word', { p_room_id: room.id, p_word_id: pick.id })
+r = await rpc(p3, 'choose_word', { p_room_id: room.id, p_word_id: pick.id })
 check('choose_word ok', !r.error, r.error || '')
-r = await rpc(host, 'choose_word', { p_room_id: room.id, p_word_id: cand[1].id })
+r = await rpc(p3, 'choose_word', { p_room_id: room.id, p_word_id: cand[1].id })
 check('re-choose bloqueado', !!r.error, (r.error || '').slice(0, 60))
-r = await rpc(host, 'get_current_word', { p_room_id: room.id })
+r = await rpc(p3, 'get_current_word', { p_room_id: room.id })
 check('palabra elegida visible', r.data === pick.text, r.data)
 
 // award_point: host puede, no-host no
