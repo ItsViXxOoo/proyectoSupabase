@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from './supabase/client'
+import { ensureSession } from './session'
 import type { Player, Room, Round } from './types'
 
 export interface RoomState {
@@ -48,6 +49,7 @@ export function useRoomState(code: string): RoomState {
   useEffect(() => {
     let cancelled = false
     async function load() {
+      await ensureSession()
       const { data, error } = await supabase
         .from('rooms')
         .select('*')
