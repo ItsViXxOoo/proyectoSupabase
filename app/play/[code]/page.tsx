@@ -215,9 +215,36 @@ export default function PlayPage() {
   )
 }
 
+type Difficulty = 'easy' | 'medium' | 'hard'
+
 interface Candidate {
   id: number
   text: string
+  difficulty: Difficulty
+}
+
+const DIFF_STYLE: Record<
+  Difficulty,
+  { label: string; pts: number; card: string; badge: string }
+> = {
+  easy: {
+    label: 'Fácil',
+    pts: 1,
+    card: 'bg-emerald-600/30 border-emerald-400/60 hover:bg-emerald-600/60',
+    badge: 'bg-emerald-500',
+  },
+  medium: {
+    label: 'Medio',
+    pts: 2,
+    card: 'bg-sky-600/30 border-sky-400/60 hover:bg-sky-600/60',
+    badge: 'bg-sky-500',
+  },
+  hard: {
+    label: 'Difícil',
+    pts: 3,
+    card: 'bg-red-600/30 border-red-400/60 hover:bg-red-600/60',
+    badge: 'bg-red-500',
+  },
 }
 
 function ActorView({
@@ -228,7 +255,10 @@ function ActorView({
   round: Round | null
 }) {
   const [candidates, setCandidates] = useState<Candidate[] | null>(null)
-  const [word, setWord] = useState<string | null>(null)
+  const [word, setWord] = useState<{
+    text: string
+    difficulty: Difficulty
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now())
@@ -259,7 +289,7 @@ function ActorView({
         setCandidates((data as Candidate[]) ?? [])
       } else {
         const { data, error: rpcError } = await supabase.rpc(
-          'get_current_word',
+          'get_current_word_info',
           { p_room_id: room.id }
         )
         if (cancelled) return
@@ -267,7 +297,7 @@ function ActorView({
           setError(rpcError.message)
           return
         }
-        setWord((data as string) ?? null)
+        setWord((data as { text: string; difficulty: Difficulty }) ?? null)
       }
     }
     load()
@@ -285,7 +315,7 @@ function ActorView({
         p_word_id: c.id,
       })
       if (rpcError) throw rpcError
-      setWord(c.text)
+      setWord({ text: c.text, difficulty: c.difficulty })
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''
       if (
@@ -334,8 +364,15 @@ function ActorView({
           <p className="text-slate-300 uppercase tracking-widest">
             Actúa esta palabra:
           </p>
+          <span
+            className={`${DIFF_STYLE[word.difficulty].badge} text-white text-sm font-bold px-3 py-1 rounded-full`}
+          >
+            {DIFF_STYLE[word.difficulty].label} ·{' '}
+            {DIFF_STYLE[word.difficulty].pts} pt
+            {DIFF_STYLE[word.difficulty].pts > 1 ? 's' : ''}
+          </span>
           <h1 className="text-6xl md:text-8xl font-black text-center leading-tight break-words">
-            {word}
+            {word.text}
           </h1>
         </>
       ) : candidates === null ? (
@@ -348,16 +385,26 @@ function ActorView({
         </p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
-          {candidates.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => pick(c)}
-              disabled={busy}
-              className="rounded-2xl bg-white/10 hover:bg-emerald-600/60 border-2 border-white/20 hover:border-emerald-400 disabled:opacity-40 text-white text-2xl md:text-3xl font-black py-10 px-4 transition"
-            >
-              {c.text}
-            </button>
-          ))}
+          {candidates.map((c) => {
+            const d = DIFF_STYLE[c.difficulty]
+            return (
+              <button
+                key={c.id}
+                onClick={() => pick(c)}
+                disabled={busy}
+                className={`rounded-2xl border-2 ${d.card} disabled:opacity-40 text-white font-black py-8 px-4 transition flex flex-col items-center gap-2`}
+              >
+                <span className="text-xl md:text-2xl leading-tight">
+                  {c.text}
+                </span>
+                <span
+                  className={`${d.badge} text-xs font-bold px-2 py-0.5 rounded-full`}
+                >
+                  {d.label} · {d.pts} pt{d.pts > 1 ? 's' : ''}
+                </span>
+              </button>
+            )
+          })}
         </div>
       )}
 
