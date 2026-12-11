@@ -225,22 +225,28 @@ export default function RoomPage() {
 
             {isHost && (
               <div className="space-y-4">
+                <p className="text-center text-slate-300 font-semibold">
+                  ¿Qué equipo adivinó la palabra?
+                </p>
                 <div className="flex justify-center gap-4">
                   <button
                     onClick={() => callRpc('award_point', { p_team: 'A' })}
                     disabled={busy}
-                    className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                    className="rounded-2xl bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-40 text-white font-black text-lg px-8 py-4 transition"
                   >
-                    Equipo A +1
+                    ✅ Equipo A anotó
                   </button>
                   <button
                     onClick={() => callRpc('award_point', { p_team: 'B' })}
                     disabled={busy}
-                    className="rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                    className="rounded-2xl bg-red-600 hover:bg-red-500 active:scale-95 disabled:opacity-40 text-white font-black text-lg px-8 py-4 transition"
                   >
-                    Equipo B +1
+                    ✅ Equipo B anotó
                   </button>
                 </div>
+                <p className="text-center text-slate-500 text-xs">
+                  Si nadie adivinó, no toques nada y termina el turno.
+                </p>
                 <div className="flex justify-center gap-4">
                   <button
                     onClick={() => callRpc('end_turn')}
