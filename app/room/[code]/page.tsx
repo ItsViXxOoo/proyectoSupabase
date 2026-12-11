@@ -192,6 +192,12 @@ export default function RoomPage() {
               <p className="text-slate-400">
                 Equipo {actor?.team ?? '—'} · Turno #{room.turn_number}
               </p>
+              {actor?.is_host && (
+                <p className="mt-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 px-4 py-2 text-sm">
+                  Te toca actuar — abre{' '}
+                  <b>/play/{room.code}</b> en tu celular para elegir palabra
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-center">
