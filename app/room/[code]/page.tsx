@@ -11,7 +11,7 @@ import type { LocalSession, Player } from '@/lib/types'
 export default function RoomPage() {
   const params = useParams()
   const code = (params.code as string).toUpperCase()
-  const { room, notFound, players, activeRound, loading } = useRoomState(code)
+  const { room, notFound, players, loading } = useRoomState(code)
 
   const [me, setMe] = useState<LocalSession | null>(null)
   const [origin, setOrigin] = useState('')
@@ -45,12 +45,13 @@ export default function RoomPage() {
         )
       : 0
 
-  async function callRpc(fn: string) {
+  async function callRpc(fn: string, args: Record<string, unknown> = {}) {
     setBusy(true)
     setError(null)
     try {
       const { error: rpcError } = await supabase.rpc(fn, {
         p_room_id: room!.id,
+        ...args,
       })
       if (rpcError) throw rpcError
     } catch (err) {
@@ -88,8 +89,8 @@ export default function RoomPage() {
 
   const teamA = players.filter((p) => p.team === 'A')
   const teamB = players.filter((p) => p.team === 'B')
-  const scoreA = teamA.reduce((s, p) => s + p.score, 0)
-  const scoreB = teamB.reduce((s, p) => s + p.score, 0)
+  const scoreA = room.score_a
+  const scoreB = room.score_b
   const actor = players.find((p) => p.id === room.current_actor_id)
   const canStart =
     teamA.length >= 1 && teamB.length >= 1 && players.length >= 2
@@ -193,7 +194,7 @@ export default function RoomPage() {
               </p>
             </div>
 
-            <div className="flex items-center justify-center gap-8">
+            <div className="flex items-center justify-center">
               <div
                 className={`w-36 h-36 rounded-full flex items-center justify-center text-6xl font-black border-8 ${
                   remaining <= 10
@@ -202,16 +203,6 @@ export default function RoomPage() {
                 }`}
               >
                 {remaining}
-              </div>
-              <div className="space-y-2 text-lg">
-                <p>
-                  ✅ Aciertos:{' '}
-                  <b>{activeRound?.correct_count ?? 0}</b>
-                </p>
-                <p>
-                  ⏭️ Pasadas:{' '}
-                  <b>{activeRound?.passed_count ?? 0}</b>
-                </p>
               </div>
             </div>
 
@@ -227,43 +218,64 @@ export default function RoomPage() {
             </div>
 
             {isHost && (
-              <div className="flex justify-center gap-4">
-                <button
-                  onClick={() => callRpc('end_turn')}
-                  disabled={busy}
-                  className="rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
-                >
-                  Terminar turno
-                </button>
-                <button
-                  onClick={() => callRpc('finish_game')}
-                  disabled={busy}
-                  className="rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
-                >
-                  Terminar juego
-                </button>
+              <div className="space-y-4">
+                <div className="flex justify-center gap-4">
+                  <button
+                    onClick={() => callRpc('award_point', { p_team: 'A' })}
+                    disabled={busy}
+                    className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                  >
+                    Equipo A +1
+                  </button>
+                  <button
+                    onClick={() => callRpc('award_point', { p_team: 'B' })}
+                    disabled={busy}
+                    className="rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                  >
+                    Equipo B +1
+                  </button>
+                </div>
+                <div className="flex justify-center gap-4">
+                  <button
+                    onClick={() => callRpc('end_turn')}
+                    disabled={busy}
+                    className="rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                  >
+                    Terminar turno
+                  </button>
+                  <button
+                    onClick={() => callRpc('finish_game')}
+                    disabled={busy}
+                    className="rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white font-bold px-6 py-3 transition"
+                  >
+                    Terminar juego
+                  </button>
+                </div>
               </div>
             )}
           </>
         )}
 
         {status === 'finished' && (
-          <FinishedView players={players} />
+          <FinishedView players={players} scoreA={scoreA} scoreB={scoreB} />
         )}
       </div>
     </main>
   )
 }
 
-function FinishedView({ players }: { players: Player[] }) {
+function FinishedView({
+  players,
+  scoreA,
+  scoreB,
+}: {
+  players: Player[]
+  scoreA: number
+  scoreB: number
+}) {
   const ranking = [...players].sort((a, b) => b.score - a.score)
-  const scoreA = players
-    .filter((p) => p.team === 'A')
-    .reduce((s, p) => s + p.score, 0)
-  const scoreB = players
-    .filter((p) => p.team === 'B')
-    .reduce((s, p) => s + p.score, 0)
-  const winner = scoreA === scoreB ? 'Empate' : scoreA > scoreB ? 'Equipo A' : 'Equipo B'
+  const winner =
+    scoreA === scoreB ? 'Empate' : scoreA > scoreB ? 'Equipo A' : 'Equipo B'
 
   return (
     <div className="text-center space-y-6">

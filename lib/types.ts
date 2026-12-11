@@ -6,6 +6,8 @@ export interface Room {
   turn_number: number
   current_actor_id: string | null
   timer_ends_at: string | null
+  score_a: number
+  score_b: number
   created_at: string
 }
 
@@ -25,6 +27,7 @@ export interface Round {
   room_id: string
   actor_id: string
   current_word_id: number | null
+  candidate_word_ids: number[]
   correct_count: number
   passed_count: number
   used_word_ids: number[]

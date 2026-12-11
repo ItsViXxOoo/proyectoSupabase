@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase/client'
 import { ensureSession, getSession, saveSession } from '@/lib/session'
 import { useRoomState } from '@/lib/useRoomState'
-import type { LocalSession, Player } from '@/lib/types'
+import type { LocalSession, Player, Room, Round } from '@/lib/types'
 
 export default function PlayPage() {
   const params = useParams()
@@ -169,7 +169,13 @@ export default function PlayPage() {
 
   // ---- Ya unido ----
   if (room.status === 'finished') {
-    return <FinishedView players={players} />
+    return (
+      <FinishedView
+        players={players}
+        scoreA={room.score_a}
+        scoreB={room.score_b}
+      />
+    )
   }
 
   const isActor = (myPlayer?.id ?? me?.playerId) === room.current_actor_id
@@ -196,61 +202,97 @@ export default function PlayPage() {
 
   // ---- Partida en curso ----
   return isActor ? (
-    <ActorView roomId={room.id} roundKey={`${activeRound?.id}:${activeRound?.current_word_id}`} />
+    <ActorView room={room} round={activeRound} />
   ) : (
     <WaitingView
       players={players}
       actorId={room.current_actor_id}
       timerEndsAt={room.timer_ends_at}
       turnSeconds={room.turn_seconds}
+      scoreA={room.score_a}
+      scoreB={room.score_b}
     />
   )
 }
 
+interface Candidate {
+  id: number
+  text: string
+}
+
 function ActorView({
-  roomId,
-  roundKey,
+  room,
+  round,
 }: {
-  roomId: string
-  roundKey: string
+  room: Room
+  round: Round | null
 }) {
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null)
   const [word, setWord] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(Date.now())
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
+    setCandidates(null)
+    setWord(null)
+    setError(null)
+    if (!round) return
+    const r = round
     async function load() {
-      const { data, error: rpcError } = await supabase.rpc(
-        'get_current_word',
-        { p_room_id: roomId }
-      )
-      if (cancelled) return
-      if (rpcError) {
-        setError(rpcError.message)
-        return
+      if (r.current_word_id == null) {
+        const { data, error: rpcError } = await supabase.rpc(
+          'get_candidate_words',
+          { p_room_id: room.id }
+        )
+        if (cancelled) return
+        if (rpcError) {
+          setError(rpcError.message)
+          return
+        }
+        setCandidates((data as Candidate[]) ?? [])
+      } else {
+        const { data, error: rpcError } = await supabase.rpc(
+          'get_current_word',
+          { p_room_id: room.id }
+        )
+        if (cancelled) return
+        if (rpcError) {
+          setError(rpcError.message)
+          return
+        }
+        setWord((data as string) ?? null)
       }
-      setWord((data as string) ?? null)
-      setError(null)
     }
     load()
     return () => {
       cancelled = true
     }
-  }, [roomId, roundKey])
+  }, [room.id, round?.id, round?.current_word_id])
 
-  async function act(fn: 'score_word' | 'pass_word') {
+  async function pick(c: Candidate) {
     setBusy(true)
     setError(null)
     try {
-      const { data, error: rpcError } = await supabase.rpc(fn, {
-        p_room_id: roomId,
+      const { error: rpcError } = await supabase.rpc('choose_word', {
+        p_room_id: room.id,
+        p_word_id: c.id,
       })
       if (rpcError) throw rpcError
-      setWord((data as string) ?? null)
+      setWord(c.text)
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''
-      if (msg.includes('turn_expired') || msg.includes('not_your_turn')) {
+      if (
+        msg.includes('turn_expired') ||
+        msg.includes('not_your_turn') ||
+        msg.includes('already_chosen')
+      ) {
         setError('Turno terminado')
       } else {
         setError(msg || 'Error')
@@ -260,43 +302,69 @@ function ActorView({
     }
   }
 
+  const remaining = room.timer_ends_at
+    ? Math.max(
+        0,
+        Math.ceil((new Date(room.timer_ends_at).getTime() - now) / 1000)
+      )
+    : room.turn_seconds
+
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-emerald-950 via-teal-950 to-slate-950 text-white p-4 gap-8">
+    <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-emerald-950 via-teal-950 to-slate-950 text-white p-4 gap-6">
       <p className="text-xl text-slate-300 uppercase tracking-widest">
-        Tu turno — haz adivinar a tu equipo
+        Tu turno — elige una palabra y haz actuar a tu equipo
       </p>
+
+      <div
+        className={`w-20 h-20 rounded-full flex items-center justify-center text-3xl font-black border-8 ${
+          remaining <= 10
+            ? 'border-red-500 text-red-400'
+            : 'border-emerald-500 text-white'
+        }`}
+      >
+        {remaining}
+      </div>
 
       {error ? (
         <p className="text-4xl font-black text-red-400 text-center">
           {error}
         </p>
-      ) : word === null ? (
+      ) : word ? (
+        <>
+          <p className="text-slate-300 uppercase tracking-widest">
+            Actúa esta palabra:
+          </p>
+          <h1 className="text-6xl md:text-8xl font-black text-center leading-tight break-words">
+            {word}
+          </h1>
+        </>
+      ) : candidates === null ? (
         <p className="text-3xl animate-pulse text-slate-300">
-          Cargando palabra…
+          Cargando palabras…
+        </p>
+      ) : candidates.length === 0 ? (
+        <p className="text-2xl text-slate-300">
+          Elige una palabra para empezar tu turno
         </p>
       ) : (
-        <h1 className="text-6xl md:text-8xl font-black text-center leading-tight break-words">
-          {word}
-        </h1>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
+          {candidates.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => pick(c)}
+              disabled={busy}
+              className="rounded-2xl bg-white/10 hover:bg-emerald-600/60 border-2 border-white/20 hover:border-emerald-400 disabled:opacity-40 text-white text-2xl md:text-3xl font-black py-10 px-4 transition"
+            >
+              {c.text}
+            </button>
+          ))}
+        </div>
       )}
 
-      {!error && (
-        <div className="flex gap-4">
-          <button
-            onClick={() => act('score_word')}
-            disabled={busy}
-            className="rounded-2xl bg-green-600 hover:bg-green-500 disabled:opacity-40 text-white text-2xl font-black px-10 py-5 transition"
-          >
-            ✅ Correcto
-          </button>
-          <button
-            onClick={() => act('pass_word')}
-            disabled={busy}
-            className="rounded-2xl bg-slate-600 hover:bg-slate-500 disabled:opacity-40 text-white text-2xl font-black px-10 py-5 transition"
-          >
-            ⏭️ Paso
-          </button>
-        </div>
+      {!error && !word && candidates !== null && candidates.length > 0 && (
+        <p className="text-slate-400 text-sm">
+          Toca una palabra para empezar a actuar
+        </p>
       )}
     </main>
   )
@@ -307,11 +375,15 @@ function WaitingView({
   actorId,
   timerEndsAt,
   turnSeconds,
+  scoreA,
+  scoreB,
 }: {
   players: Player[]
   actorId: string | null
   timerEndsAt: string | null
   turnSeconds: number
+  scoreA: number
+  scoreB: number
 }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -327,12 +399,6 @@ function WaitingView({
     : turnSeconds
 
   const actor = players.find((p) => p.id === actorId)
-  const scoreA = players
-    .filter((p) => p.team === 'A')
-    .reduce((s, p) => s + p.score, 0)
-  const scoreB = players
-    .filter((p) => p.team === 'B')
-    .reduce((s, p) => s + p.score, 0)
 
   return (
     <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white p-4 gap-8">
@@ -370,14 +436,16 @@ function WaitingView({
   )
 }
 
-function FinishedView({ players }: { players: Player[] }) {
+function FinishedView({
+  players,
+  scoreA,
+  scoreB,
+}: {
+  players: Player[]
+  scoreA: number
+  scoreB: number
+}) {
   const ranking = [...players].sort((a, b) => b.score - a.score)
-  const scoreA = players
-    .filter((p) => p.team === 'A')
-    .reduce((s, p) => s + p.score, 0)
-  const scoreB = players
-    .filter((p) => p.team === 'B')
-    .reduce((s, p) => s + p.score, 0)
   const winner =
     scoreA === scoreB ? 'Empate' : scoreA > scoreB ? 'Equipo A' : 'Equipo B'
 
